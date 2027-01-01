@@ -132,7 +132,7 @@ This extension is distributed through GitHub Releases as a `.vsix` package.
 ### Option 2: Install from the command line
 
 ```powershell
-code --install-extension path\to\copilot-usage-insights-2.0.0.vsix
+code --install-extension path\to\copilot-usage-insights-<version>.vsix
 ```
 
 ## Quick Start
@@ -265,7 +265,17 @@ If no GitHub session is available at startup, the extension stays idle and waits
 
 ## Releases
 
-Releases are published as versioned `.vsix` files on GitHub. Every tag matching `v*` triggers the release workflow, which runs type-checks, tests, and packages the extension before uploading the `.vsix` to the GitHub Release.
+Every push to `main` that changes the extension publishes a new release with a `.vsix` file. Type checks and tests must pass first. Changes to docs, or to dev dependencies in the lockfile only, do not release.
+
+The version comes from the commit messages since the last release:
+
+| Commit message | Example | Version |
+|---|---|---|
+| `feat!:` or a `BREAKING CHANGE:` line | `feat!: rename settings` | 2.0.0 → 3.0.0 |
+| `feat:` | `feat: add export button` | 2.0.0 → 2.1.0 |
+| Anything else | `fix: wrong reset date` | 2.0.0 → 2.0.1 |
+
+The workflow updates `package.json` and `CHANGELOG.md` and commits them to `main`, so pull before your next change. To choose the version and write the notes yourself, set the version in `package.json` and add a matching `## x.y.z` section to the changelog. To push without releasing, put `[skip ci]` in the commit message.
 
 - [Latest release](https://github.com/sin2akshay/copilot-usage-insights/releases/latest)
 - [Changelog](CHANGELOG.md)

@@ -1,20 +1,36 @@
 name: Release VSIX
 
+# Every push to main that changes the extension publishes a new release.
+# See scripts/prepare-release.mjs for how the version is chosen.
 on:
   push:
-    tags:
-      - 'v*'
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'assets/icon.png'
+      - 'esbuild.js'
+      - 'package.json'
+  workflow_dispatch:
 
 permissions:
   contents: write
 
+# One release at a time. A push during a run waits for its turn.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
   release:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0 # tags and history decide the next version
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -22,20 +38,42 @@ jobs:
           node-version: 24
           cache: npm
 
+      - name: Choose version
+        id: next
+        run: node scripts/prepare-release.mjs
+
       - name: Install dependencies
+        if: steps.next.outputs.release == 'true'
         run: npm ci
 
-      - name: Type check
-        run: npm run check
-
-      - name: Run tests
+      - name: Type check and test
+        if: steps.next.outputs.release == 'true'
         run: npm test
 
       - name: Package VSIX
+        if: steps.next.outputs.release == 'true'
         run: npm run package:vsix
 
+      # Pushes made with the workflow token do not start another run.
+      - name: Commit the new version
+        if: steps.next.outputs.bumped == 'true'
+        env:
+          VERSION: ${{ steps.next.outputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package.json package-lock.json CHANGELOG.md
+          git commit -m "chore: release v$VERSION"
+          git push origin HEAD:main
+
+      # Creates the tag too. If this step fails, re-running the job picks up the untagged version.
       - name: Publish GitHub release
-        uses: softprops/action-gh-release@v3
-        with:
-          files: ./*.vsix
-          generate_release_notes: true
+        if: steps.next.outputs.release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.next.outputs.version }}
+        run: |
+          gh release create "v$VERSION" "copilot-usage-insights-$VERSION.vsix" \
+            --target "$(git rev-parse HEAD)" \
+            --title "v$VERSION" \
+            --notes-file release-notes.md
