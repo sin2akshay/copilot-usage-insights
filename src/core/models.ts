@@ -81,7 +81,8 @@ export interface ChatSession {
   filePath: string;
   title?: string;
   workspaceName: string;
-  editor: 'vscode' | 'vscode-insiders';
+  /** `copilot-agent` covers VS Code's Copilot agent and Copilot CLI, which share one log format. */
+  editor: 'vscode' | 'vscode-insiders' | 'copilot-agent';
   mode: 'ask' | 'edit' | 'agent' | 'unknown';
   startedAt: number;
   lastTurnAt: number;

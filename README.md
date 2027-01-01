@@ -53,12 +53,12 @@ The default view for accounts billed in AI Credits: Pro, Pro+, Max, Business, En
 |---|---|
 | Status | On track / Projected over / Over budget |
 | Avg per day (so far) | `creditsUsed ÷ daysElapsed` in AIC/day |
-| Budget per day | `allowance ÷ daysInCycle` in AIC/day |
-| Month-end projection | `allowance − projected` — negative means you will exceed budget |
+| Budget per day | `allowance ÷ days in the month` in AIC/day |
+| Month-end projection | `allowance − projected` — negative means you will exceed budget. Shown after the first three days of the month |
 | Overage cost so far | Dollars already spent above the allowance |
 | Days left in cycle | Calendar days until quota resets |
 
-**Session table** — a log of individual Copilot agent sessions pulled from local debug logs. Each row shows the Copilot-generated chat title as the primary label (e.g. "Fix auth middleware bug"), with workspace and relative time as secondary context. Click any row to expand the full detail panel. A gear icon in the header scrolls directly to the Settings section when the list is long.
+**Session table** — a log of individual Copilot sessions on this computer. Each row shows when it was last used and its workspace, plus the chat title where Copilot saved a generated one. Click any row to expand the full detail panel. A gear icon in the header scrolls directly to the Settings section when the list is long.
 
 ![Session detail](assets/ai-credits-session-detail.png)
 
@@ -90,17 +90,26 @@ For Pro and Pro+ subscribers still on an annual plan with [request-based billing
 
 ### How session data is collected
 
-The session table reads metadata from VS Code Copilot agent debug logs on your local machine. The log parser strips all prompt text, response text, tool arguments, tool results, and file contents before building session records. Only timestamps, model IDs, token counts, tool names, workspace folder name, mode, and the Copilot-generated session title are retained. No session data is sent anywhere.
+The session table reads logs that Copilot saves on your computer:
+
+| Source | Location | Setup |
+|---|---|---|
+| Copilot agent in VS Code, and Copilot CLI | `~/.copilot/session-state` (or `COPILOT_HOME`) | None |
+| Older Local agent in VS Code | VS Code workspace and global storage | Debug logging must be on |
+
+VS Code uses the Copilot agent for new chats by default and [plans to remove the Local agent in February 2027](https://code.visualstudio.com/updates/v1_146#_copilot-harness-and-deprecation-of-the-local-harness).
+
+The parser drops all prompt text, response text, tool arguments, tool results, and file contents. It keeps timestamps, model IDs, token counts, recorded cost, tool names, workspace folder name and mode. For the Local agent it also keeps the title Copilot generated. Copilot agent sessions show no title, because their name can be your first prompt. No session data is sent anywhere.
 
 > **Note:** The header says where the total comes from. **Official from GitHub** is your account's own count. **Local estimate** appears only when GitHub returns no total. Session and model figures always come from logs on this computer, so they leave out usage on GitHub.com or other machines. For your bill, check your GitHub billing page.
 
-Turn on debug logging with the **Enable** button in the dashboard, or set `github.copilot.chat.agentDebugLog.fileLogging.enabled` to `true` in VS Code settings, then reload the window. The extension reads logs from Stable and Insiders, including chats started with no folder open.
+Only the Local agent needs debug logging. To turn it on, set `github.copilot.chat.agentDebugLog.fileLogging.enabled` to `true` in VS Code settings, then reload the window. The extension reads those logs from Stable and Insiders, including chats started with no folder open.
 
-Sessions run by the newer Agent Host use a different log and are not in the session table yet. They still count in the GitHub total.
+Chats with Claude or Codex agents, and chats that run on a remote machine, are not in the session table. If they use Copilot credits, they still count in the GitHub total.
 
 ### Cost calculation
 
-Recent VS Code versions record the billed cost of each request in the log (`copilotUsageNanoAiu`). The extension uses that value when it is there, including for sub-agents.
+Copilot records the billed cost of each model call in its logs. The extension uses that value when it is there, including for sub-agents. Calls made with your own model key count as 0.
 
 For older logs, costs are estimated from the fields `attrs.inputTokens`, `attrs.cachedTokens`, and `attrs.outputTokens` that the Copilot extension records for each model call. `inputTokens` is the total prompt size including the cached portion; `cachedTokens` is the subset served from cache. The extension charges:
 
@@ -225,8 +234,8 @@ Combine any text mode with any graphic mode. `statusBarTextPosition` controls wh
 | `showBillingDetails` | `false` | Show billing summary and overage; requires the additional GitHub `user` scope |
 | `showBillingRequestBreakdown` | `false` | Show the Requests by Model table even when billed overage is `$0.00` |
 | `showCostInStatusBar` | `false` | Append billed amount (e.g. `· $1.20`) to the status bar when billing data is available |
-| `localLogs.enabled` | `true` | Read local Copilot agent debug logs for session-level AI Credits estimates |
-| `localLogs.includeInsiders` | `true` | Also scan VS Code Insiders workspace storage |
+| `localLogs.enabled` | `true` | Read Copilot session logs on this computer to show AI Credits per session |
+| `localLogs.includeInsiders` | `true` | Also scan VS Code Insiders storage for Local agent logs |
 | `localLogs.lookbackDays` | `60` | How many days of session history to show in the AI Credits session table |
 | `pricing.overrides` | `{}` | Per-model AIC rate overrides (credits per million tokens); supports `inputPerM`, `outputPerM`, `cachedPerM`, `cacheWritePerM` |
 

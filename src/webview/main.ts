@@ -1,3 +1,5 @@
+import { computePace, type Pace } from '../billing/pace';
+
 declare function acquireVsCodeApi(): {
   postMessage(message: unknown): void;
   setState(value: unknown): void;
@@ -100,7 +102,7 @@ interface ChatSessionSerialized {
   id: string;
   title?: string;
   workspaceName: string;
-  editor: 'vscode' | 'vscode-insiders';
+  editor: 'vscode' | 'vscode-insiders' | 'copilot-agent';
   mode: 'ask' | 'edit' | 'agent' | 'unknown';
   startedAt: number;
   lastTurnAt: number;
@@ -612,8 +614,7 @@ function renderCreditsView(model: DetailViewModelSerialized, updatedStr: string)
   const now = Date.now();
   const cycleStartMs = credits ? new Date(credits.cycleStart).getTime() : monthRangeFromKey(selectedMonth).startMs;
   const cycleEndMs = credits ? new Date(credits.cycleEnd).getTime() : monthRangeFromKey(selectedMonth).endMs;
-  const daysElapsed = Math.max(1, Math.ceil((now - cycleStartMs) / 86_400_000));
-  const daysLeft = Math.max(0, Math.ceil((cycleEndMs - now) / 86_400_000));
+  const pace = computePace(credits?.creditsUsed ?? 0, credits?.creditsAllowance ?? 0, cycleStartMs, cycleEndMs, now);
 
   // Seed model color resolver with top-credit model
   const topModelId = credits?.byModel[0]?.modelId;
@@ -625,11 +626,11 @@ function renderCreditsView(model: DetailViewModelSerialized, updatedStr: string)
 
   return `
     ${model.showEstimateNotice ? renderEstimateNotice() : ''}
-    ${renderStatusHero(credits, monthSessions, updatedStr, daysLeft)}
+    ${renderStatusHero(credits, monthSessions, updatedStr, pace.daysLeft)}
     ${renderBurnChart(monthSessions, credits, selectedMonth, officialCredits)}
     <div class="two-col">
       ${renderModelMiniCard(credits, monthSessions, officialCredits)}
-      ${renderPaceCard(credits, daysLeft, daysElapsed)}
+      ${renderPaceCard(credits, pace)}
     </div>
     ${renderSessionTable(model, monthSessions)}
     ${renderCreditsSettings(model.config)}
@@ -641,7 +642,7 @@ function renderEstimateNotice(): string {
     <div class="estimate-notice" role="alert">
       <div class="estimate-notice-body">
         <span class="estimate-notice-icon">ℹ</span>
-        <span>The total marked <strong>Official from GitHub</strong> comes from your Copilot account. Session and model figures come from debug logs on this computer, so they leave out usage elsewhere, such as GitHub.com or another machine. Dollar amounts are credits × $0.01, including credits your plan already covers. For your bill, check your GitHub billing page.</span>
+        <span>The total marked <strong>Official from GitHub</strong> comes from your Copilot account. Session and model figures come from Copilot's logs on this computer, so they leave out usage elsewhere, such as GitHub.com or another machine. Dollar amounts are credits × $0.01, including credits your plan already covers. For your bill, check your GitHub billing page.</span>
       </div>
       <button class="estimate-notice-close" data-action="dismissCreditsNotice" title="Dismiss" aria-label="Dismiss notice">✕</button>
     </div>
@@ -955,20 +956,17 @@ function renderModelMiniCard(credits: CreditsAggregateSerialized | null, monthSe
   `;
 }
 
-function renderPaceCard(credits: CreditsAggregateSerialized | null, daysLeft: number, daysElapsed: number): string {
+function renderPaceCard(credits: CreditsAggregateSerialized | null, pace: Pace): string {
   if (!credits) {
     return `<div class="mini-card"><span class="card-title">Pace &amp; Projections</span><p class="muted" style="margin-top:8px">No data yet.</p></div>`;
   }
   const allowance = credits.creditsAllowance;
   const used = credits.creditsUsed;
-  const avgPerDay = used / daysElapsed;
-  const daysInCycle = daysElapsed + daysLeft;
-  const projected = avgPerDay * daysInCycle;
-  const budgetPerDay = allowance > 0 ? allowance / daysInCycle : 0;
+  const { avgPerDay, budgetPerDay, daysLeft, projected } = pace;
   const overageCreditsNow = Math.max(0, used - allowance);
   const isOver = used > allowance && allowance > 0;
-  const isProjectedOver = projected > allowance && allowance > 0;
-  const projectedDelta = allowance > 0 ? allowance - projected : null;
+  const isProjectedOver = projected !== null && projected > allowance && allowance > 0;
+  const projectedDelta = allowance > 0 && projected !== null ? allowance - projected : null;
 
   type PaceRow = { label: string; value: string; mono?: boolean };
   const rows: PaceRow[] = [
@@ -977,9 +975,11 @@ function renderPaceCard(credits: CreditsAggregateSerialized | null, daysLeft: nu
     ...(allowance > 0 ? [{ label: 'Budget per day', value: `${formatCreditsValue(budgetPerDay)} AIC/day`, mono: true }] : []),
     ...(allowance > 0 ? [{
       label: 'Month-end projection',
-      value: projectedDelta! < 0
-        ? `<span class="crit-text">${formatCreditsValue(projectedDelta!)} AIC</span>`
-        : `<span class="ok-text">+${formatCreditsValue(projectedDelta!)} AIC</span>`,
+      value: projectedDelta === null
+        ? '<span class="muted">Too early to tell</span>'
+        : projectedDelta < 0
+          ? `<span class="crit-text">${formatCreditsValue(projectedDelta)} AIC</span>`
+          : `<span class="ok-text">+${formatCreditsValue(projectedDelta)} AIC</span>`,
       mono: true,
     }] : []),
     ...(isOver ? [{ label: 'Overage cost so far', value: `<span class="crit-text">$${(overageCreditsNow / 100).toFixed(2)}</span>` }] : []),
@@ -1003,8 +1003,9 @@ function renderPaceCard(credits: CreditsAggregateSerialized | null, daysLeft: nu
 }
 
 function renderSessionTable(model: DetailViewModelSerialized, monthSessions: ChatSessionSerialized[]): string {
-  const debugBanner = !model.agentDebugLogEnabled
-    ? `<div class="session-banner"><span>Copilot agent debug logging is off. Enable it to collect future session detail.</span><button class="btn btn-sm" data-action="enableAgentDebugLog">Enable</button></div>`
+  // The Copilot agent always keeps its own log. Only the older Local agent needs this setting.
+  const debugBanner = !model.agentDebugLogEnabled && model.sessions.length === 0
+    ? `<div class="session-banner"><span>No sessions found. Copilot agent chats appear here on their own. For the older Local agent, turn on debug logging.</span><button class="btn btn-sm" data-action="enableAgentDebugLog">Enable</button></div>`
     : '';
 
   if (!model.config.localLogsEnabled) {
@@ -1021,7 +1022,7 @@ function renderSessionTable(model: DetailViewModelSerialized, monthSessions: Cha
     : null;
 
   const tableBody = monthSessions.length === 0
-    ? `<tr><td colspan="9" class="st-empty muted">No sessions in this time range. Try a wider lookback after debug logging has captured chat activity.</td></tr>`
+    ? `<tr><td colspan="9" class="st-empty muted">No sessions in this time range. Start a Copilot chat, or try a wider lookback.</td></tr>`
     : monthSessions.map(s => renderSessionRow(s, s.id === topSessionId)).join('');
 
   return `
@@ -1329,7 +1330,11 @@ function renderToolCallChart(toolCallSummary: Record<string, number>): string {
 
 function renderMetaGrid(session: ChatSessionSerialized, duration: number, avgPerTurn: number): string {
   const fmt = (ts: number) => new Date(ts).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-  const editorLabel = session.editor === 'vscode-insiders' ? 'VS Code Insiders' : 'VS Code';
+  const editorLabel = {
+    'copilot-agent': 'Copilot agent or CLI',
+    'vscode-insiders': 'VS Code Insiders',
+    vscode: 'VS Code',
+  }[session.editor];
   const items = [
     ['Started', fmt(session.startedAt)],
     ['Ended', fmt(session.lastTurnAt)],

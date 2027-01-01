@@ -2,6 +2,22 @@
 
 All notable changes to this project will be documented in this file.
 
+## 2.1.0
+
+### Added
+
+- **Sessions from the Copilot agent**, the default for new chats in VS Code, and from Copilot CLI. No debug logging is needed, and costs appear while a chat is still open. Version 2.0.0 only read logs from the older Local agent, which VS Code plans to remove in February 2027.
+
+### Fixed
+
+- The daily budget and month-end projection counted one day too many.
+- Averages for past months were divided by the days up to today instead of the days in that month.
+
+### Changed
+
+- The month-end projection appears after the first three days of the month, so one busy day no longer skews it.
+- New log activity refreshes the data at most once a minute.
+
 ## 2.0.0
 
 Updated for how GitHub bills Copilot now that AI Credits have replaced premium requests for most accounts.

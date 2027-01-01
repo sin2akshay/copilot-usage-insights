@@ -200,12 +200,12 @@
         "copilotUsageInsights.localLogs.enabled": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Read local Copilot agent debug logs to show AI Credits per session and model. Disable to show only the total from GitHub."
+          "markdownDescription": "Read Copilot session logs on this computer to show AI Credits per session and model. Disable to show only the total from GitHub."
         },
         "copilotUsageInsights.localLogs.includeInsiders": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Also scan VS Code Insiders workspace storage for Copilot agent debug logs."
+          "markdownDescription": "Also scan VS Code Insiders storage for debug logs from the older Local agent."
         },
         "copilotUsageInsights.localLogs.lookbackDays": {
           "type": "number",

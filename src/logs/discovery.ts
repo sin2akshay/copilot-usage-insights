@@ -4,7 +4,7 @@ import * as path from 'node:path';
 
 import { workspace } from 'vscode';
 
-export type EditorId = 'vscode' | 'vscode-insiders';
+export type EditorId = 'vscode' | 'vscode-insiders' | 'copilot-agent';
 
 interface EditorVariant {
   id: EditorId;
@@ -47,6 +47,27 @@ export function getWorkspaceStorageRoots(includeInsiders?: boolean): WorkspaceSt
 export function getGlobalStorageRoots(includeInsiders?: boolean): WorkspaceStorageRoot[] {
   return getWorkspaceStorageRoots(includeInsiders)
     .map(({ editor, root }) => ({ editor, root: path.join(path.dirname(root), 'globalStorage') }));
+}
+
+/** Where the Copilot agent and Copilot CLI keep one folder per session. */
+export function getCopilotSessionStateRoot(): string {
+  return path.join(process.env.COPILOT_HOME || path.join(os.homedir(), '.copilot'), 'session-state');
+}
+
+export async function discoverCopilotSessions(lookbackDays: number): Promise<DiscoveredLog[]> {
+  const root = getCopilotSessionStateRoot();
+  let entries: string[];
+  try {
+    entries = await fs.readdir(root);
+  } catch {
+    return [];
+  }
+
+  const results: DiscoveredLog[] = [];
+  const cutoff = Date.now() - lookbackDays * 24 * 60 * 60 * 1000;
+  const files = entries.map(entry => path.join(root, entry, 'events.jsonl'));
+  await addRecentFiles(results, files, { editor: 'copilot-agent', root }, root, '', cutoff);
+  return results;
 }
 
 export async function discoverLogs(lookbackDays: number, includeInsiders?: boolean): Promise<DiscoveredLog[]> {

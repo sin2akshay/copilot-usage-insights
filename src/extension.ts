@@ -7,7 +7,7 @@ import { getConfig } from './core/config';
 import type { BillingData, BillingView, ChatSession, CreditsAggregate, DetailViewModel, ExtensionConfig, PlanInfo, TopSessionSummary, UsageData } from './core/models';
 import * as auth from './github/auth';
 import { fetchBillingUsage, fetchUsage } from './github/usageReports';
-import { getGlobalStorageRoots, getWorkspaceStorageRoots } from './logs/discovery';
+import { getCopilotSessionStateRoot, getGlobalStorageRoots, getWorkspaceStorageRoots } from './logs/discovery';
 import { SessionCache } from './logs/cache';
 import { buildSessions } from './logs/sessionBuilder';
 import { LogWatcher } from './logs/watcher';
@@ -16,6 +16,8 @@ import { StatusBar } from './ui/statusBar';
 
 const CONFIG_SECTION = 'copilotUsageInsights';
 const RECOVERY_INTERVAL_MS = 10_000;
+/** The agent writes to its log constantly, so limit how often that can trigger a refresh. */
+const LOG_REFRESH_INTERVAL_MS = 60_000;
 
 let statusBar: StatusBar;
 let detailPanel: DetailPanel;
@@ -36,6 +38,8 @@ let deactivated = false;
 let refreshTimer: ReturnType<typeof setInterval> | undefined;
 let recoveryTimer: ReturnType<typeof setTimeout> | undefined;
 let recoveryActive = false;
+let logRefreshTimer: ReturnType<typeof setTimeout> | undefined;
+let lastLogRefreshAt = 0;
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
   deactivated = false;
@@ -109,7 +113,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     logWatcher,
     logWatcher.onSessionChanged(() => {
       if (lastData && getResolvedBillingView(lastData, getConfig()) === 'ai-credits') {
-        void refresh(false, false);
+        scheduleLogRefresh();
       }
     }),
     vscode.commands.registerCommand('copilotUsageInsights.signIn', () => refresh(true, true)),
@@ -131,6 +135,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     }),
     new vscode.Disposable(() => {
       clearTimer();
+      clearLogRefreshTimer();
       clearRecoveryTimer();
     }),
   );
@@ -405,7 +410,7 @@ function resetLogWatcher(): void {
   logWatcher.start([
     ...getWorkspaceStorageRoots(config.localLogsIncludeInsiders),
     ...getGlobalStorageRoots(config.localLogsIncludeInsiders),
-  ].map(root => root.root));
+  ].map(root => root.root), getCopilotSessionStateRoot());
 }
 
 function isAgentDebugLogEnabled(): boolean {
@@ -431,6 +436,21 @@ function clearTimer(): void {
     clearInterval(refreshTimer);
     refreshTimer = undefined;
   }
+}
+
+function scheduleLogRefresh(): void {
+  if (logRefreshTimer || deactivated) { return; }
+  const wait = Math.max(0, lastLogRefreshAt + LOG_REFRESH_INTERVAL_MS - Date.now());
+  logRefreshTimer = setTimeout(() => {
+    logRefreshTimer = undefined;
+    lastLogRefreshAt = Date.now();
+    void refresh();
+  }, wait);
+}
+
+function clearLogRefreshTimer(): void {
+  if (logRefreshTimer) { clearTimeout(logRefreshTimer); }
+  logRefreshTimer = undefined;
 }
 
 function startRecoveryTimer(): void {

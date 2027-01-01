@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 
+import { computePace } from '../billing/pace';
 import type { BillingData, BillingView, CreditsAggregate, ExtensionConfig, TopSessionSummary, UsageData } from '../core/models';
 
 const PREMIUM_REQUEST_UNIT_PRICE = 0.04;
@@ -172,8 +173,7 @@ export class StatusBar implements vscode.Disposable {
       const now = Date.now();
       const cycleStartMs = new Date(credits.cycleStart).getTime();
       const cycleEndMs = new Date(credits.cycleEnd).getTime();
-      const daysElapsed = Math.max(1, Math.ceil((now - cycleStartMs) / 86_400_000));
-      const daysLeft = Math.max(0, Math.ceil((cycleEndMs - now) / 86_400_000));
+      const pace = computePace(credits.creditsUsed, credits.creditsAllowance, cycleStartMs, cycleEndMs, now);
       const pct = credits.creditsAllowance > 0
         ? Math.round((credits.creditsUsed / credits.creditsAllowance) * 100)
         : 0;
@@ -220,10 +220,10 @@ export class StatusBar implements vscode.Disposable {
 
       // Pace / projection line
       if (credits.creditsAllowance > 0) {
-        const avgPerDay = credits.creditsUsed / daysElapsed;
-        const projected = avgPerDay * (daysElapsed + daysLeft);
-        let paceLine = `$(dashboard) ~**${formatCredits(avgPerDay)} AIC/day** · ${daysLeft}d left · projected **${formatCredits(projected)} AIC**`;
-        if (projected > credits.creditsAllowance) {
+        const { projected } = pace;
+        let paceLine = `$(dashboard) ~**${formatCredits(pace.avgPerDay)} AIC/day** · ${pace.daysLeft}d left`;
+        if (projected !== null) { paceLine += ` · projected **${formatCredits(projected)} AIC**`; }
+        if (projected !== null && projected > credits.creditsAllowance) {
           const overageCredits = projected - credits.creditsAllowance;
           const overageDollars = (overageCredits * 0.01).toFixed(2);
           paceLine += ` · <span style="color:#f85149;">**+$${overageDollars}** over</span>`;

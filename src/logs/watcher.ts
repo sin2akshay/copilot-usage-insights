@@ -7,8 +7,9 @@ export class LogWatcher {
 
   readonly onSessionChanged: Event<string> = this.changedEmitter.event;
 
-  start(directories: string[]): void {
+  start(directories: string[], copilotSessionRoot?: string): void {
     this.disposeWatchers();
+    if (copilotSessionRoot) { this.watchPattern(copilotSessionRoot, '*/events.jsonl'); }
     for (const directory of directories) {
       this.watchPattern(directory, '**/agent-logs/**/*.jsonl');
       this.watchPattern(directory, '**/agent-logs/**/*.json');
