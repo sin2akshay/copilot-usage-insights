@@ -12,20 +12,16 @@ vi.mock('vscode', () => ({
   },
 }));
 
-import { fetchCreditsAggregate, sessionsToCreditsAggregate } from '../billing/creditsData';
+import { combineCredits, fetchCreditsAggregate, humanizeModelId, sessionsToCreditsAggregate } from '../billing/creditsData';
 import { tokensToCredits } from '../billing/costCalculator';
 import { creditsAllowanceForPlan, isPreviewMode, resolveView } from '../billing/modeResolver';
 import { getPricing, loadPricingFromJson } from '../billing/pricing';
+import bundledPricing from '../billing/pricing.json';
 import type { ChatSession, PlanInfo } from '../core/models';
 
 const fakeFetch = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>();
 
 vi.stubGlobal('fetch', fakeFetch);
-vi.stubGlobal('AbortController', class {
-  signal = {} as AbortSignal;
-  abort = vi.fn();
-});
-
 function jsonResponse(body: unknown, status = 200): Response {
   return {
     ok: status >= 200 && status < 300,
@@ -49,7 +45,7 @@ beforeEach(() => {
   });
 });
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => { vi.restoreAllMocks(); });
 
 describe('billing mode resolver', () => {
   it('keeps auto on premium requests before June 1', () => {
@@ -64,8 +60,15 @@ describe('billing mode resolver', () => {
     expect(resolveView(annualPlan, 'auto', Date.parse('2026-06-01T00:00:00Z'))).toBe('premium-requests');
   });
 
-  it('keeps unknown billing cycles on premium requests after June 1', () => {
-    expect(resolveView({ ...monthlyPlan, billingCycle: 'unknown' }, 'auto', Date.parse('2026-06-01T00:00:00Z'))).toBe('premium-requests');
+  it('uses AI Credits when the billing cycle is unknown', () => {
+    expect(resolveView({ ...monthlyPlan, billingCycle: 'unknown' }, 'auto', Date.parse('2027-01-02T00:00:00Z'))).toBe('ai-credits');
+  });
+
+  it('follows the billing model GitHub reports over the billing cycle', () => {
+    const now = Date.parse('2027-01-02T00:00:00Z');
+    expect(resolveView({ ...annualPlan, tokenBasedBilling: true }, 'auto', now)).toBe('ai-credits');
+    expect(resolveView({ ...monthlyPlan, tokenBasedBilling: false }, 'auto', now)).toBe('premium-requests');
+    expect(resolveView({ ...monthlyPlan, tokenBasedBilling: true }, 'premium-requests', now)).toBe('premium-requests');
   });
 
   it('detects preview mode before June 1', () => {
@@ -74,8 +77,10 @@ describe('billing mode resolver', () => {
   });
 
   it('returns configured plan allowances', () => {
-    expect(creditsAllowanceForPlan('free')).toBe(100);
-    expect(creditsAllowanceForPlan('pro-plus')).toBe(3900);
+    expect(creditsAllowanceForPlan('free')).toBe(0);
+    expect(creditsAllowanceForPlan('pro')).toBe(1500);
+    expect(creditsAllowanceForPlan('pro-plus')).toBe(7000);
+    expect(creditsAllowanceForPlan('max')).toBe(20000);
     expect(creditsAllowanceForPlan('business')).toBe(1900);
   });
 });
@@ -106,7 +111,63 @@ describe('pricing and cost calculation', () => {
   });
 });
 
+describe('bundled pricing', () => {
+  beforeEach(() => loadPricingFromJson(bundledPricing as Parameters<typeof loadPricingFromJson>[0]));
+
+  it('matches model IDs written in different styles', () => {
+    expect(getPricing('claude-opus-5-6').displayName).toBe('Claude Opus 5.6');
+    expect(getPricing('GPT-6.2 Sol').displayName).toBe('GPT-6.2 Sol');
+    expect(getPricing('gemini-4-neon-preview').displayName).toBe('Gemini 4 Neon');
+  });
+
+  it('applies long-context rates to the whole request above the threshold', () => {
+    expect(tokensToCredits('gpt-6.2-sol', 272_000, 0, 0).credits).toBeCloseTo(54.4, 5);
+    expect(tokensToCredits('gpt-6.2-sol', 200_000, 0, 100_000).credits).toBeCloseTo(82, 5);
+  });
+
+  it('keeps retired models so older sessions still have a price', () => {
+    expect(getPricing('gpt-5.5')).toMatchObject({ inputPerM: 500, outputPerM: 3000 });
+  });
+
+  it('shows readable names for known, reported and unknown models', () => {
+    expect(humanizeModelId('gpt-6.2-sol')).toBe('GPT-6.2 Sol');
+    expect(humanizeModelId('Some New-Model 7')).toBe('Some New-Model 7');
+    expect(humanizeModelId('some-new-model')).toBe('Some New Model');
+  });
+});
+
+describe('combining credit sources', () => {
+  const local = sessionsToCreditsAggregate([], 1500, Date.UTC(2027, 0, 2));
+  const report = { ...local, source: 'github-api' as const, creditsUsed: 90, byModel: [{ modelId: 'x', displayName: 'X', credits: 90, dollars: 0.9 }] };
+
+  it('uses the live quota total and keeps the report breakdown', () => {
+    const result = combineCredits({ creditsUsed: 120.456 }, 1500, report, local);
+    expect(result).toMatchObject({ source: 'github-quota', creditsUsed: 120.46, dollarsSpent: 1.2, creditsAllowance: 1500 });
+    expect(result?.byModel).toHaveLength(1);
+  });
+
+  it('falls back to the report, then local logs, then nothing', () => {
+    expect(combineCredits({}, 1500, report, local)?.source).toBe('github-api');
+    expect(combineCredits({}, 1500, null, local)?.source).toBe('local-estimate');
+    expect(combineCredits({}, 1500, null, null)).toBeNull();
+  });
+});
+
 describe('credits aggregate API', () => {
+  it('reads the documented AI credit report', async () => {
+    fakeFetch.mockResolvedValue(jsonResponse({
+      timePeriod: { year: 2027 },
+      user: 'testuser',
+      usageItems: [
+        { product: 'Copilot AI Credits', sku: 'AI Credit', model: 'GPT-5', unitType: 'ai-credits', pricePerUnit: 0.01, grossQuantity: 100, grossAmount: 1, discountQuantity: 100, discountAmount: 1, netQuantity: 0, netAmount: 0 },
+      ],
+    }));
+
+    const aggregate = await fetchCreditsAggregate('tok', 'testuser', 1500);
+    expect(String(fakeFetch.mock.calls[0][0])).toMatch(/\/users\/testuser\/settings\/billing\/ai_credit\/usage\?year=\d{4}&month=\d{1,2}$/);
+    expect(aggregate).toMatchObject({ creditsUsed: 100, dollarsSpent: 1 });
+  });
+
   it('parses Copilot usage items into a credits aggregate', async () => {
     fakeFetch.mockResolvedValue(jsonResponse({
       usageItems: [

@@ -8,7 +8,7 @@ interface CacheEntry {
   lastAccessed: number;
 }
 
-const CACHE_KEY = 'sessionCache.v2';
+const CACHE_KEY = 'sessionCache.v3';
 
 export class SessionCache {
   private readonly map: Map<string, CacheEntry>;

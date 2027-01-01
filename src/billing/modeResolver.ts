@@ -14,9 +14,11 @@ export function resolveView(plan: PlanInfo, setting?: BillingViewSetting, nowMs 
   if (configured === 'ai-credits') { return 'ai-credits'; }
 
   if (nowMs < JUNE_1_2026_UTC) { return 'premium-requests'; }
-  if (plan.billingCycle === 'annual') { return 'premium-requests'; }
-  if (plan.billingCycle === 'monthly') { return 'ai-credits'; }
-  return 'premium-requests';
+  // GitHub says which model applies. Only legacy annual Pro and Pro+ plans still count premium requests.
+  if (plan.tokenBasedBilling !== undefined) {
+    return plan.tokenBasedBilling ? 'ai-credits' : 'premium-requests';
+  }
+  return plan.billingCycle === 'annual' ? 'premium-requests' : 'ai-credits';
 }
 
 export function isPreviewMode(nowMs = Date.now()): boolean {
@@ -33,24 +35,33 @@ export function planInfoFromUsage(data: UsageData | null): PlanInfo {
     type,
     billingCycle: billingCycleFromAccessType(data.accessType),
     creditsAllowance: data.creditsAllowance ?? creditsAllowanceForPlan(type),
+    tokenBasedBilling: data.tokenBasedBilling,
   };
 }
 
+/**
+ * Published monthly allowances, used only when the API does not report one.
+ * Individual plans include the flex allotment, which GitHub can change.
+ * Free and Student amounts are not published, so they return 0 (unknown).
+ * https://docs.github.com/en/copilot/concepts/billing-and-usage/individuals/billing
+ */
 export function creditsAllowanceForPlan(type: PlanInfo['type']): number {
   switch (type) {
-    case 'free': return 100;
-    case 'pro': return 1000;
-    case 'pro-plus': return 3900;
+    case 'pro': return 1500;
+    case 'pro-plus': return 7000;
+    case 'max': return 20000;
     case 'business': return 1900;
     case 'enterprise': return 3900;
-    case 'unknown': default: return 0;
+    case 'free': case 'student': case 'unknown': default: return 0;
   }
 }
 
 function planTypeFromLabel(plan: string): PlanInfo['type'] {
   const normalized = plan.trim().toLowerCase();
   if (normalized === 'free') { return 'free'; }
+  if (normalized === 'student') { return 'student'; }
   if (normalized === 'pro') { return 'pro'; }
+  if (normalized === 'max') { return 'max'; }
   if (normalized === 'pro+' || normalized === 'pro plus' || normalized === 'individual_pro') { return 'pro-plus'; }
   if (normalized === 'business') { return 'business'; }
   if (normalized === 'enterprise') { return 'enterprise'; }

@@ -50,6 +50,6 @@ export function getConfig(): ExtensionConfig {
     showCostInStatusBar: cfg.get<boolean>('showCostInStatusBar', false),
     localLogsEnabled: cfg.get<boolean>('localLogs.enabled', true),
     localLogsIncludeInsiders: cfg.get<boolean>('localLogs.includeInsiders', true),
-    localLogsLookbackDays: Math.max(1, Math.min(365, cfg.get<number>('localLogs.lookbackDays', 35))),
+    localLogsLookbackDays: Math.max(1, Math.min(365, cfg.get<number>('localLogs.lookbackDays', 60))),
   };
 }

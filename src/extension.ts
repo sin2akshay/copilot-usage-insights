@@ -1,13 +1,13 @@
 import * as vscode from 'vscode';
 
-import { fetchCreditsAggregate, sessionsToCreditsAggregate } from './billing/creditsData';
+import { combineCredits, fetchCreditsAggregate, sessionsToCreditsAggregate } from './billing/creditsData';
 import { isPreviewMode, planInfoFromUsage, resolveView } from './billing/modeResolver';
 import { loadPricing } from './billing/pricing';
 import { getConfig } from './core/config';
 import type { BillingData, BillingView, ChatSession, CreditsAggregate, DetailViewModel, ExtensionConfig, PlanInfo, TopSessionSummary, UsageData } from './core/models';
 import * as auth from './github/auth';
 import { fetchBillingUsage, fetchUsage } from './github/usageReports';
-import { getWorkspaceStorageRoots } from './logs/discovery';
+import { getGlobalStorageRoots, getWorkspaceStorageRoots } from './logs/discovery';
 import { SessionCache } from './logs/cache';
 import { buildSessions } from './logs/sessionBuilder';
 import { LogWatcher } from './logs/watcher';
@@ -187,7 +187,7 @@ async function refresh(promptSignIn = false, isManual = false): Promise<void> {
     const activeBillingView = resolveView(plan, config.billingView);
 
     if (activeBillingView === 'ai-credits') {
-      await refreshCreditsData(session, config, plan, doSignIn);
+      await refreshCreditsData(session, config, plan, data, doSignIn);
       lastBillingData = null;
     } else {
       lastCreditsAggregate = null;
@@ -312,7 +312,7 @@ async function doDisconnect(): Promise<void> {
 
 function getDetailViewModel(): DetailViewModel {
   const config = getConfig();
-  const activeBillingView = lastData ? getResolvedBillingView(lastData, config) : 'premium-requests';
+  const activeBillingView = lastData ? getResolvedBillingView(lastData, config) : 'ai-credits';
   return {
     data: lastData,
     lastUpdatedAt: lastUpdatedAt?.toISOString() ?? null,
@@ -333,6 +333,7 @@ async function refreshCreditsData(
   session: vscode.AuthenticationSession,
   config: ExtensionConfig,
   plan: PlanInfo,
+  data: UsageData,
   interactiveAuth: boolean,
 ): Promise<void> {
   if (config.localLogsEnabled) {
@@ -346,19 +347,21 @@ async function refreshCreditsData(
     lastSessions = [];
   }
 
-  let official: CreditsAggregate | null = null;
+  let report: CreditsAggregate | null = null;
   try {
-    const billingSession = await auth.getBillingSession(globalState, interactiveAuth);
+    // The report does not cover seats paid for by an organization, so skip the extra scope there.
+    const billingSession = data.isManagedPlan ? undefined : await auth.getBillingSession(globalState, interactiveAuth);
     if (billingSession) {
-      official = await fetchCreditsAggregate(billingSession.accessToken, session.account.label, plan.creditsAllowance);
+      report = await fetchCreditsAggregate(billingSession.accessToken, session.account.label, plan.creditsAllowance);
     }
   } catch (error: unknown) {
     output.warn(`Credits fetch failed (non-blocking): ${(error as { message?: string })?.message ?? 'Unknown credits error'}`);
   }
 
-  lastCreditsAggregate = official ?? (config.localLogsEnabled
+  const local = config.localLogsEnabled
     ? sessionsToCreditsAggregate(lastSessions, plan.creditsAllowance)
-    : null);
+    : null;
+  lastCreditsAggregate = combineCredits(data, plan.creditsAllowance, report, local);
 }
 
 function getResolvedBillingView(data: UsageData, config: ExtensionConfig): BillingView {
@@ -399,7 +402,10 @@ function resetLogWatcher(): void {
     logWatcher.start([]);
     return;
   }
-  logWatcher.start(getWorkspaceStorageRoots(config.localLogsIncludeInsiders).map(root => root.root));
+  logWatcher.start([
+    ...getWorkspaceStorageRoots(config.localLogsIncludeInsiders),
+    ...getGlobalStorageRoots(config.localLogsIncludeInsiders),
+  ].map(root => root.root));
 }
 
 function isAgentDebugLogEnabled(): boolean {

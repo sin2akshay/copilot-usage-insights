@@ -2,6 +2,31 @@
 
 All notable changes to this project will be documented in this file.
 
+## 2.0.0
+
+Updated for how GitHub bills Copilot now that AI Credits have replaced premium requests for most accounts.
+
+### Fixed
+
+- **Auto mode picked the wrong view.** It showed Premium Requests whenever the billing cycle was unknown. It now follows the billing model GitHub reports for your account (`token_based_billing`).
+- **Official totals were missing.** The total now comes from your Copilot account, and the per-model report uses GitHub's AI credit endpoint instead of the general usage endpoint.
+- **Plan allowances were out of date.** Pro is 1,500 credits and Pro+ is 7,000, including the flex allotment. Your real allowance from GitHub is used first.
+- Business and Enterprise seats that draw from a shared pool show the credits used instead of a percentage of a limit they do not have.
+- The README named the wrong setting for turning on debug logs.
+
+### Added
+
+- Support for the **Max** and **Student** plans.
+- Uses the cost Copilot records for each request in its logs, when present, instead of an estimate.
+- Counts billed sub-agent requests in the session that started them.
+- Reads logs from chats started with no folder open.
+- Rates for 33 current models, including long-context tiers. Retired models keep their last known rate for older sessions.
+
+### Changed
+
+- The session cache is rebuilt once after updating, so old sessions get the corrected costs.
+- Estimates for custom rates in `pricing.overrides` ignore long-context tiers.
+
 ## 1.9.1
 
 - **Fixed month picker not visible on new installs.** The month dropdown was only rendered when sessions from more than one calendar month existed. On a fresh install with no cross-month history, it was always hidden. The picker now always appears: when only the current month is available it renders as a static `Month · May 2026` label; once sessions accumulate across multiple months it upgrades to the full dropdown automatically.

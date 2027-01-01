@@ -24,6 +24,8 @@ export interface DiscoveredLog {
   mtime: number;
 }
 
+const NO_WORKSPACE = 'No workspace';
+
 const VARIANTS: EditorVariant[] = [
   { id: 'vscode', folderName: 'Code' },
   { id: 'vscode-insiders', folderName: 'Code - Insiders' },
@@ -42,6 +44,11 @@ export function getWorkspaceStorageRoots(includeInsiders?: boolean): WorkspaceSt
     }));
 }
 
+export function getGlobalStorageRoots(includeInsiders?: boolean): WorkspaceStorageRoot[] {
+  return getWorkspaceStorageRoots(includeInsiders)
+    .map(({ editor, root }) => ({ editor, root: path.join(path.dirname(root), 'globalStorage') }));
+}
+
 export async function discoverLogs(lookbackDays: number, includeInsiders?: boolean): Promise<DiscoveredLog[]> {
   const cutoff = Date.now() - lookbackDays * 24 * 60 * 60 * 1000;
   const results: DiscoveredLog[] = [];
@@ -57,14 +64,24 @@ export async function discoverLogs(lookbackDays: number, includeInsiders?: boole
     for (const workspaceFolder of workspaceEntries) {
       const workspaceRoot = path.join(storageRoot.root, workspaceFolder);
       await collectAgentLogs(results, storageRoot, workspaceRoot, workspaceFolder, cutoff);
-      await collectCopilotDebugLogs(results, storageRoot, workspaceRoot, workspaceFolder, cutoff);
+      const debugLogsRoot = path.join(workspaceRoot, 'GitHub.copilot-chat', 'debug-logs');
+      await collectCopilotDebugLogs(results, debugLogsRoot, storageRoot, workspaceRoot, workspaceFolder, cutoff);
     }
+  }
+
+  // With no folder open, Copilot writes its logs to global storage instead.
+  for (const storageRoot of getGlobalStorageRoots(includeInsiders)) {
+    const copilotRoot = path.join(storageRoot.root, 'github.copilot-chat');
+    await collectCopilotDebugLogs(
+      results, path.join(copilotRoot, 'debug-logs'), storageRoot, copilotRoot, NO_WORKSPACE, cutoff,
+    );
   }
 
   return results;
 }
 
 export async function resolveWorkspaceName(workspaceRoot: string, workspaceFolder: string): Promise<string> {
+  if (workspaceFolder === NO_WORKSPACE) { return NO_WORKSPACE; }
   const workspaceJsonPath = path.join(workspaceRoot, 'workspace.json');
   try {
     const raw = await fs.readFile(workspaceJsonPath, 'utf8');
@@ -106,12 +123,12 @@ async function collectAgentLogs(
 
 async function collectCopilotDebugLogs(
   results: DiscoveredLog[],
+  debugLogsRoot: string,
   storageRoot: WorkspaceStorageRoot,
   workspaceRoot: string,
   workspaceFolder: string,
   cutoff: number,
 ): Promise<void> {
-  const debugLogsRoot = path.join(workspaceRoot, 'GitHub.copilot-chat', 'debug-logs');
   let sessionEntries: string[];
   try {
     sessionEntries = await fs.readdir(debugLogsRoot);

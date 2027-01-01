@@ -12,7 +12,9 @@ export type ApiErrorCode =
 export const PLAN_LABELS: Record<string, string> = {
   free: 'Free',
   individual: 'Pro',
+  individual_edu: 'Student',
   individual_pro: 'Pro+',
+  individual_max: 'Max',
   business: 'Business',
   enterprise: 'Enterprise',
 };
@@ -40,13 +42,20 @@ export type BillingView = 'premium-requests' | 'ai-credits';
 export type StatusBarCreditsFormat = 'percent' | 'used-over-allowance' | 'dollars' | 'credits';
 
 export interface PlanInfo {
-  type: 'free' | 'pro' | 'pro-plus' | 'business' | 'enterprise' | 'unknown';
+  type: 'free' | 'student' | 'pro' | 'pro-plus' | 'max' | 'business' | 'enterprise' | 'unknown';
   billingCycle: 'monthly' | 'annual' | 'unknown';
   creditsAllowance: number;
+  /** GitHub's own flag for AI Credits billing. Undefined when the API does not send it. */
+  tokenBasedBilling?: boolean;
 }
 
 export interface CreditsAggregate {
-  source: 'github-api' | 'local-estimate';
+  /**
+   * `github-quota`: live total from the Copilot account endpoint.
+   * `github-api`: total from the AI credit billing report.
+   * `local-estimate`: calculated from debug logs only.
+   */
+  source: 'github-quota' | 'github-api' | 'local-estimate';
   fetchedAt: number;
   cycleStart: string;
   cycleEnd: string;
@@ -111,6 +120,14 @@ export interface ModelPricing {
   inputPerM: number;
   outputPerM: number;
   cachedPerM: number;
+  /** Higher rates that apply to a whole request once its prompt passes `thresholdTokens`. */
+  longContext?: {
+    thresholdTokens: number;
+    inputPerM: number;
+    outputPerM: number;
+    cachedPerM: number;
+    cacheWritePerM?: number;
+  };
   /** Optional cache-write rate (Anthropic models charge this separately from cached input reads). */
   cacheWritePerM?: number;
 }
@@ -147,6 +164,10 @@ export interface UsageData {
   assignedDate: Date | null;
   accessType: string;
   creditsAllowance?: number;
+  /** True when GitHub bills this account in AI Credits; false for legacy annual plans. */
+  tokenBasedBilling?: boolean;
+  /** AI Credits used this cycle according to GitHub, including any additional usage. */
+  creditsUsed?: number;
 }
 
 /** Extension configuration snapshot. */

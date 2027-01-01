@@ -6,12 +6,6 @@ import { fetchBillingUsage, fetchUsage } from '../github/usageReports';
 const fakeFetch = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>();
 vi.stubGlobal('fetch', fakeFetch);
 
-// Disable AbortController timeout in tests
-vi.stubGlobal('AbortController', class {
-  signal = {} as AbortSignal;
-  abort = vi.fn();
-});
-
 function jsonResponse(body: unknown, status = 200): Response {
   return {
     ok: status >= 200 && status < 300,
@@ -20,8 +14,8 @@ function jsonResponse(body: unknown, status = 200): Response {
   } as Response;
 }
 
-beforeEach(() => fakeFetch.mockReset());
-afterEach(() => vi.restoreAllMocks());
+beforeEach(() => { fakeFetch.mockReset(); });
+afterEach(() => { vi.restoreAllMocks(); });
 
 describe('fetchUsage', () => {
   it('parses a normal Pro response', async () => {
@@ -141,6 +135,8 @@ describe('fetchUsage', () => {
       ['free', 'Free'],
       ['individual', 'Pro'],
       ['individual_pro', 'Pro+'],
+      ['individual_max', 'Max'],
+      ['individual_edu', 'Student'],
       ['business', 'Business'],
       ['enterprise', 'Enterprise'],
     ]) {
@@ -156,6 +152,48 @@ describe('fetchUsage', () => {
       expect(data.plan).toBe(label);
       expect(data.isManagedPlan).toBe(label === 'Business' || label === 'Enterprise');
     }
+  });
+});
+
+describe('fetchUsage under AI Credits billing', () => {
+  const respond = (premium: Record<string, unknown>, extra: Record<string, unknown> = {}) => fakeFetch.mockResolvedValue(
+    jsonResponse({ copilot_plan: 'individual', token_based_billing: true, quota_snapshots: { premium_interactions: premium }, ...extra }),
+  );
+
+  it('reads string entitlements and fractional remaining credits', async () => {
+    respond({ entitlement: '1500', quota_remaining: 1234.5, percent_remaining: 82.3, unlimited: false });
+    const data = await fetchUsage('tok');
+    expect(data.tokenBasedBilling).toBe(true);
+    expect(data.quota).toBe(1500);
+    expect(data.creditsAllowance).toBe(1500);
+    expect(data.creditsUsed).toBeCloseTo(265.5, 5);
+  });
+
+  it('adds additional usage and ignores a credits_used counter stuck at 0', async () => {
+    respond({ entitlement: '1500', quota_remaining: 0, percent_remaining: 0, overage_count: 40, credits_used: 0, unlimited: false });
+    expect((await fetchUsage('tok')).creditsUsed).toBe(1540);
+  });
+
+  it('uses credits_used for pooled organization seats', async () => {
+    respond({ entitlement: '0', remaining: 0, percent_remaining: 100, credits_used: 3293, unlimited: true }, { copilot_plan: 'business' });
+    const data = await fetchUsage('tok');
+    expect(data.creditsUsed).toBe(3293);
+    expect(data.creditsAllowance).toBe(0);
+  });
+
+  it('leaves credits undefined on legacy annual plans', async () => {
+    respond({ entitlement: 300, remaining: 200, percent_remaining: 66.7 }, { token_based_billing: false });
+    const data = await fetchUsage('tok');
+    expect(data.tokenBasedBilling).toBe(false);
+    expect(data.creditsUsed).toBeUndefined();
+    expect(data.creditsAllowance).toBeUndefined();
+  });
+
+  it('detects Free and Student accounts from the SKU and prefers the UTC reset time', async () => {
+    respond({ entitlement: '0' }, { access_type_sku: 'free_educational_quota', quota_reset_date: '2027-01-31', quota_reset_date_utc: '2027-02-01T00:00:00.000Z' });
+    const data = await fetchUsage('tok');
+    expect(data.plan).toBe('Student');
+    expect(data.resetDate.toISOString()).toBe('2027-02-01T00:00:00.000Z');
   });
 });
 

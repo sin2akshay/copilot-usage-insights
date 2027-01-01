@@ -13,6 +13,7 @@ export class LogWatcher {
       this.watchPattern(directory, '**/agent-logs/**/*.jsonl');
       this.watchPattern(directory, '**/agent-logs/**/*.json');
       this.watchPattern(directory, '**/GitHub.copilot-chat/debug-logs/**/main.jsonl');
+      this.watchPattern(directory, 'github.copilot-chat/debug-logs/**/main.jsonl');
     }
   }
 

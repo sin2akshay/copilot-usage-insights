@@ -15,3 +15,5 @@ assets/estimate-notification.png
 assets/managed-plan-notification.png
 assets/statusbar-preview.png
 *.vsix
+scripts/**
+release-notes.md

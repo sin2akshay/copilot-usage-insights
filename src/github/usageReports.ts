@@ -63,7 +63,7 @@ export async function fetchUsage(token: string): Promise<UsageData> {
     throw new ApiError('API_ERROR', 'Invalid JSON from GitHub API');
   }
 
-  const plan = PLAN_LABELS[data.copilot_plan as string] ?? (data.copilot_plan as string) ?? 'Unknown';
+  const plan = resolvePlanLabel(data);
   const managedPlan = isManagedPlan(plan);
 
   const quotaSnapshots = data.quota_snapshots as Record<string, unknown> | undefined;
@@ -79,24 +79,27 @@ export async function fetchUsage(token: string): Promise<UsageData> {
   const mcpEnabled = data.is_mcp_enabled === true;
   const assignedDate = typeof data.assigned_date === 'string' ? parseDateOrFallbackNull(data.assigned_date) : null;
   const accessType = (data.access_type_sku as string) ?? 'unknown';
-  const creditsAllowance = parseCreditsAllowance(data);
+  const tokenBasedBilling = typeof data.token_based_billing === 'boolean' ? data.token_based_billing : undefined;
+  const creditsAllowance = tokenBasedBilling ? parseCreditsAllowance(pi) : undefined;
+  const creditsUsed = tokenBasedBilling ? parseCreditsUsed(pi) : undefined;
+  const entitlement = toNumber(pi?.entitlement) ?? 0;
+  const overageUsed = toNumber(pi?.overage_count) ?? 0;
+  const resetDate = parseResetDate(data);
 
   if (!pi || (pi.percent_remaining == null)) {
     const unlimited = !!pi?.unlimited;
     return {
       used: 0,
       remaining: 0,
-      quota: (pi?.entitlement as number) ?? 0,
+      quota: entitlement,
       usedPct: 0,
       unlimited,
       noData: !unlimited,
       overageEnabled: !!pi?.overage_permitted,
-      overageUsed: (pi?.overage_count as number) ?? 0,
+      overageUsed,
       plan,
       isManagedPlan: managedPlan,
-      resetDate: data.quota_reset_date
-        ? parseDateOrFallback(data.quota_reset_date as string)
-        : getNextMonthReset(),
+      resetDate,
       chatQuota,
       completionsQuota,
       premiumQuota,
@@ -105,10 +108,11 @@ export async function fetchUsage(token: string): Promise<UsageData> {
       assignedDate,
       accessType,
       creditsAllowance,
+      tokenBasedBilling,
+      creditsUsed,
     };
   }
 
-  const entitlement = (pi.entitlement as number) ?? 0;
   const percentRemaining = Number(pi.percent_remaining);
   const hasPercentRemaining = Number.isFinite(percentRemaining);
   const hasExactRemaining = premiumQuota !== null;
@@ -127,10 +131,6 @@ export async function fetchUsage(token: string): Promise<UsageData> {
     ? Math.min(100, Math.max(0, Math.round(((used / entitlement) * 100) * 10) / 10))
     : 0;
 
-  const resetDate = data.quota_reset_date
-    ? parseDateOrFallback(data.quota_reset_date as string)
-    : getNextMonthReset();
-
   return {
     used,
     remaining,
@@ -139,7 +139,7 @@ export async function fetchUsage(token: string): Promise<UsageData> {
     unlimited: !!pi.unlimited,
     noData: false,
     overageEnabled: !!pi.overage_permitted,
-    overageUsed: (pi.overage_count as number) ?? 0,
+    overageUsed,
     plan,
     isManagedPlan: managedPlan,
     resetDate,
@@ -151,34 +151,71 @@ export async function fetchUsage(token: string): Promise<UsageData> {
     assignedDate,
     accessType,
     creditsAllowance,
+    tokenBasedBilling,
+    creditsUsed,
   };
 }
 
-function parseCreditsAllowance(data: Record<string, unknown>): number | undefined {
-  // TODO: Replace these inference keys with GitHub's stable AI Credits allowance field once the API settles.
-  const directKeys = [
-    'ai_credits_allowance',
-    'ai_credits_entitlement',
-    'credits_allowance',
-    'monthly_ai_credits',
-  ];
-  for (const key of directKeys) {
-    const value = Number(data[key]);
-    if (Number.isFinite(value) && value > 0) { return value; }
+/** The plan name is ambiguous for Free and Student accounts, so check the SKU first. */
+function resolvePlanLabel(data: Record<string, unknown>): string {
+  if (data.access_type_sku === 'free_limited_copilot') { return 'Free'; }
+  if (data.access_type_sku === 'free_educational_quota') { return 'Student'; }
+  const raw = data.copilot_plan as string | undefined;
+  return PLAN_LABELS[raw ?? ''] ?? raw ?? 'Unknown';
+}
+
+/**
+ * Under AI Credits billing, `premium_interactions` counts credits, not requests.
+ * Business and Enterprise seats can draw from a shared pool: those report
+ * `unlimited: true` with no personal allowance, which is returned here as 0.
+ */
+function parseCreditsAllowance(pi: Record<string, unknown> | undefined): number | undefined {
+  if (!pi) { return undefined; }
+  if (pi.unlimited === true) { return 0; }
+  const entitlement = toNumber(pi.entitlement);
+  return entitlement !== null && entitlement > 0 ? entitlement : undefined;
+}
+
+function parseCreditsUsed(pi: Record<string, unknown> | undefined): number | undefined {
+  if (!pi) { return undefined; }
+  const reported = toNumber(pi.credits_used);
+  const entitlement = toNumber(pi.entitlement) ?? 0;
+
+  if (pi.unlimited === true || entitlement <= 0) {
+    return reported !== null && reported >= 0 ? reported : undefined;
   }
 
-  const quotaSnapshots = data.quota_snapshots as Record<string, unknown> | undefined;
-  const rawCredits = quotaSnapshots?.ai_credits as Record<string, unknown> | undefined;
-  const entitlement = Number(rawCredits?.entitlement ?? rawCredits?.allowance);
-  return Number.isFinite(entitlement) && entitlement > 0 ? entitlement : undefined;
+  const percentRemaining = toNumber(pi.percent_remaining);
+  const remaining = toNumber(pi.quota_remaining)
+    ?? toNumber(pi.remaining)
+    ?? (percentRemaining !== null ? (entitlement * percentRemaining) / 100 : null);
+  if (remaining === null) {
+    return reported !== null && reported >= 0 ? reported : undefined;
+  }
+
+  // `credits_used` can stay at 0 on accounts with a personal allowance, so derive the total too.
+  const derived = Math.max(0, entitlement - Math.max(0, remaining)) + Math.max(0, toNumber(pi.overage_count) ?? 0);
+  return Math.max(derived, reported ?? 0);
+}
+
+function parseResetDate(data: Record<string, unknown>): Date {
+  const raw = data.quota_reset_date_utc ?? data.quota_reset_date ?? data.limited_user_reset_date;
+  return typeof raw === 'string' && raw ? parseDateOrFallback(raw) : getNextMonthReset();
+}
+
+/** GitHub sends some counts as strings. Returns null for anything that is not a finite number. */
+function toNumber(value: unknown): number | null {
+  if (value === null || value === undefined || value === '') { return null; }
+  const numeric = Number(value);
+  return Number.isFinite(numeric) ? numeric : null;
 }
 
 function parseQuotaSnapshot(id: string, raw: Record<string, unknown> | undefined): QuotaSnapshot | null {
   if (!raw) { return null; }
   const percentRemaining = Number(raw.percent_remaining);
-  const entitlement = (raw.entitlement as number) ?? 0;
-  const rawRemaining = Number(raw.remaining);
-  const remaining = Number.isFinite(rawRemaining)
+  const entitlement = toNumber(raw.entitlement) ?? 0;
+  const rawRemaining = toNumber(raw.remaining) ?? toNumber(raw.quota_remaining);
+  const remaining = rawRemaining !== null
     ? rawRemaining
     : (Number.isFinite(percentRemaining) && entitlement > 0
         ? Math.max(0, Math.round((entitlement * percentRemaining) / 100))
@@ -190,7 +227,7 @@ function parseQuotaSnapshot(id: string, raw: Record<string, unknown> | undefined
     percentRemaining: Number.isFinite(percentRemaining) ? percentRemaining : 0,
     remaining,
     entitlement,
-    overageCount: (raw.overage_count as number) ?? 0,
+    overageCount: toNumber(raw.overage_count) ?? 0,
     overagePermitted: !!raw.overage_permitted,
   };
 }

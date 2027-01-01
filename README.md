@@ -2,11 +2,11 @@
 
 [![Latest release](https://img.shields.io/github/v/release/sin2akshay/copilot-usage-insights?label=release)](https://github.com/sin2akshay/copilot-usage-insights/releases) [![License](https://img.shields.io/github/license/sin2akshay/copilot-usage-insights)](LICENSE) [![VS Code](https://img.shields.io/badge/VS%20Code-%5E1.100.0-007acc)](https://code.visualstudio.com/)
 
-> VS Code Marketplace availability is in progress. Until then, install the extension from the GitHub Releases `.vsix` package.
+> Install the `.vsix` package from [GitHub Releases](https://github.com/sin2akshay/copilot-usage-insights/releases).
 
 Track your GitHub Copilot usage without leaving VS Code — quota, pacing, billing, and session-level AI Credits detail all in one place.
 
-GitHub Copilot plans give you a monthly allowance of premium requests (or AI Credits from June 2026). This extension surfaces that allowance, how fast you are spending it, and whether you are at risk of overage, directly in the status bar, hover tooltip, and a full dashboard.
+GitHub bills Copilot in [AI Credits](https://docs.github.com/en/copilot/concepts/billing-and-usage/individuals/billing) (1 credit = $0.01), and each plan includes a monthly allowance. This extension shows that allowance, how fast you are spending it, and whether you are at risk of overage, directly in the status bar, hover tooltip, and a full dashboard.
 
 ![Status bar preview](assets/statusbar-preview.png)
 
@@ -28,31 +28,16 @@ Open the full dashboard from the status bar or via **Copilot Usage Insights: Ope
 
 ---
 
-#### Premium Requests dashboard
-
-![Dashboard preview](assets/dashboard-preview.png)
-
-For plans billed on the Premium Requests model (current default for individual, Business, and Enterprise plans):
-
-- **Usage gauge** — animated circular gauge showing premium requests used vs allowance
-- **Key stats** — remaining requests, days until quota reset, and requests-per-day budget
-- **Quota cards** — separate cards for Chat, Completions, and Premium Interactions
-- **Account info** — plan type, Chat status, MCP status, and membership date
-- **Billing details** *(optional, requires additional GitHub scope)* — gross cost, billed/net overage, and a per-model request breakdown table
-- **Pacing guidance** — how many requests per day you can spend and still finish the cycle on budget
-
----
-
 #### AI Credits dashboard
 
-For plans on the AI Credits billing model (rolling out June 2026). The extension automatically switches to this view when the GitHub billing API returns token-based usage data, or you can force it in settings.
+The default view for accounts billed in AI Credits: Pro, Pro+, Max, Business, Enterprise, and also Free and Student. The month's total comes from GitHub. Session and model detail comes from local logs.
 
 ![AI Credits dashboard](assets/ai-credits-dashboard.png)
 
 **Status hero** — top of the dashboard shows your budget status at a glance:
 
 - Over-budget / projected over / on-track badge
-- Credits used and dollars spent this cycle
+- Credits used this cycle and what they are worth in dollars
 - Total tokens consumed and days remaining
 - Month picker to review previous billing cycles
 
@@ -88,21 +73,41 @@ Each expanded session shows:
 
 ---
 
+#### Premium Requests dashboard (legacy annual plans)
+
+![Dashboard preview](assets/dashboard-preview.png)
+
+For Pro and Pro+ subscribers still on an annual plan with [request-based billing](https://docs.github.com/en/copilot/reference/copilot-billing/request-based-billing-legacy):
+
+- **Usage gauge** — animated circular gauge showing premium requests used vs allowance
+- **Key stats** — remaining requests, days until quota reset, and requests-per-day budget
+- **Quota cards** — separate cards for Chat, Completions, and Premium Interactions
+- **Account info** — plan type, Chat status, MCP status, and membership date
+- **Billing details** *(optional, requires additional GitHub scope)* — gross cost, billed/net overage, and a per-model request breakdown table
+- **Pacing guidance** — how many requests per day you can spend and still finish the cycle on budget
+
+---
+
 ### How session data is collected
 
 The session table reads metadata from VS Code Copilot agent debug logs on your local machine. The log parser strips all prompt text, response text, tool arguments, tool results, and file contents before building session records. Only timestamps, model IDs, token counts, tool names, workspace folder name, mode, and the Copilot-generated session title are retained. No session data is sent anywhere.
 
-> **Note:** The figures shown in the AI Credits dashboard are **local estimates** based on debug log token counts and GitHub's published pricing — not pulled from GitHub's billing systems. Subscription allowances and discounts mean your actual bill will differ. For the authoritative number, check your GitHub billing page.
+> **Note:** The header says where the total comes from. **Official from GitHub** is your account's own count. **Local estimate** appears only when GitHub returns no total. Session and model figures always come from logs on this computer, so they leave out usage on GitHub.com or other machines. For your bill, check your GitHub billing page.
 
-Enable debug logging with **Enable agent debug logging** in the dashboard, or by setting `github.copilot.advanced.debug.useNodeDebugger` in VS Code settings. The extension scans both Stable and Insiders workspace storage by default.
+Turn on debug logging with the **Enable** button in the dashboard, or set `github.copilot.chat.agentDebugLog.fileLogging.enabled` to `true` in VS Code settings, then reload the window. The extension reads logs from Stable and Insiders, including chats started with no folder open.
+
+Sessions run by the newer Agent Host use a different log and are not in the session table yet. They still count in the GitHub total.
 
 ### Cost calculation
 
-Token costs are calculated from the debug log fields `attrs.inputTokens`, `attrs.cachedTokens`, and `attrs.outputTokens` that the Copilot extension records for each model call. `inputTokens` is the total prompt size including the cached portion; `cachedTokens` is the subset served from cache. The extension charges:
+Recent VS Code versions record the billed cost of each request in the log (`copilotUsageNanoAiu`). The extension uses that value when it is there, including for sub-agents.
+
+For older logs, costs are estimated from the fields `attrs.inputTokens`, `attrs.cachedTokens`, and `attrs.outputTokens` that the Copilot extension records for each model call. `inputTokens` is the total prompt size including the cached portion; `cachedTokens` is the subset served from cache. The extension charges:
 
 - `(inputTokens − cachedTokens)` at the model's standard input rate
 - `cachedTokens` at the model's cheaper cached rate (typically 10% of the input rate)
 - `outputTokens` at the model's output rate
+- the higher long-context rate when the prompt is above the model's threshold
 
 Rates are stored in a bundled `pricing.json` derived from [GitHub's published AI Credits pricing](https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing). Use the **pricing.overrides** setting to adjust rates for any model without waiting for an extension update.
 
@@ -127,7 +132,7 @@ This extension is distributed through GitHub Releases as a `.vsix` package.
 ### Option 2: Install from the command line
 
 ```powershell
-code --install-extension path\to\copilot-usage-insights-1.9.0.vsix
+code --install-extension path\to\copilot-usage-insights-<version>.vsix
 ```
 
 ## Quick Start
@@ -145,8 +150,8 @@ The `billingView` setting controls which dashboard is shown:
 
 | Value | Behaviour |
 |---|---|
-| `auto` *(default)* | Shows AI Credits if the GitHub billing API returns token-based data; otherwise Premium Requests |
-| `premium-requests` | Always show the Premium Requests dashboard |
+| `auto` *(default)* | Uses the billing model GitHub reports for your account |
+| `premium-requests` | Always show the legacy Premium Requests dashboard |
 | `ai-credits` | Always show the AI Credits dashboard |
 
 Use **Copilot Usage Insights: Toggle Billing View** from the Command Palette to cycle between modes, or change the setting directly in the dashboard.
@@ -170,8 +175,8 @@ Two settings control the status bar appearance.
 
 | Value | Example |
 |---|---|
-| `used-over-allowance` *(default)* | `277.5 / 1000` |
-| `percent` | `28%` |
+| `used-over-allowance` *(default)* | `277.5 / 1500` |
+| `percent` | `19%` |
 | `dollars` | `$2.78` |
 | `credits` | `277.5 AIC` |
 
@@ -229,9 +234,9 @@ Most settings can be changed directly from the dashboard without opening VS Code
 
 ## Managed Plan Limitation
 
-For Copilot Business and Copilot Enterprise, GitHub does not expose member-level billing data through the endpoints this extension can access. The extension still shows your quota, remaining requests, and pacing, but:
+For Copilot Business and Copilot Enterprise, credits can be pooled across your organization. If your seat has no personal limit, the extension shows the credits you have used without a percentage. GitHub's per-model billing report also covers only plans you pay for yourself, so:
 
-- **Billing Details** and **Requests by Model** are disabled — those reports are reserved for org admins.
+- **Billing Details** and **Requests by Model** are disabled — those reports are reserved for org admins. Model detail comes from local logs instead.
 - The `billedOnly` status bar mode shows an estimate using GitHub's `$0.04/request` rate instead of your exact billed total.
 
 ![Managed plan notification](assets/managed-plan-notification.png)
@@ -240,7 +245,7 @@ For exact billed totals on managed plans, use your organisation's GitHub billing
 
 ## Privacy
 
-The extension stores only your GitHub login name and two preference flags in VS Code global state: whether you explicitly disconnected the extension, and whether the optional billing scope has been granted.
+The extension stores your GitHub login name, a few preference flags, and a cache of session metadata in VS Code global state. The metadata is listed below.
 
 GitHub access tokens are managed by VS Code's built-in authentication provider and are never stored by this extension.
 
@@ -254,13 +259,23 @@ When you sign in, the extension calls GitHub's Copilot account endpoint to read 
 
 For **Premium Requests**, billing detail requires the additional `user` OAuth scope (requested only when you enable the feature).
 
-For **AI Credits**, the extension calls `/users/{user}/settings/billing/usage` for the official monthly aggregate. If your account has not yet migrated to the AI Credits billing model, the dashboard falls back to local session estimates derived from Copilot agent debug logs.
+For **AI Credits**, the same account endpoint gives the live total and allowance. It is the endpoint VS Code uses, but GitHub does not document it, so it can change. If you grant the optional billing scope, the extension also reads the documented [`/users/{user}/settings/billing/ai_credit/usage`](https://docs.github.com/en/rest/billing/usage) report. If neither returns a total, the dashboard uses estimates from local debug logs.
 
 If no GitHub session is available at startup, the extension stays idle and waits for you to sign in. If the network is unavailable, it keeps the last known values and retries automatically.
 
 ## Releases
 
-Releases are published as versioned `.vsix` files on GitHub. Every tag matching `v*` triggers the release workflow, which runs type-checks, tests, and packages the extension before uploading the `.vsix` to the GitHub Release.
+Every push to `main` that changes the extension publishes a new release with a `.vsix` file. Type checks and tests must pass first. Changes to docs, or to dev dependencies in the lockfile only, do not release.
+
+The version comes from the commit messages since the last release:
+
+| Commit message | Example | Version |
+|---|---|---|
+| `feat!:` or a `BREAKING CHANGE:` line | `feat!: rename settings` | 2.0.0 → 3.0.0 |
+| `feat:` | `feat: add export button` | 2.0.0 → 2.1.0 |
+| Anything else | `fix: wrong reset date` | 2.0.0 → 2.0.1 |
+
+The workflow updates `package.json` and `CHANGELOG.md` and commits them to `main`, so pull before your next change. To choose the version and write the notes yourself, set the version in `package.json` and add a matching `## x.y.z` section to the changelog. To push without releasing, put `[skip ci]` in the commit message.
 
 - [Latest release](https://github.com/sin2akshay/copilot-usage-insights/releases/latest)
 - [Changelog](CHANGELOG.md)

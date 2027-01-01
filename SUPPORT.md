@@ -18,5 +18,5 @@ Include:
 
 ## Scope Notes
 
-- The extension calls the GitHub Copilot internal API (`copilot_internal/user`) to read your premium request quota and consumption.
+- The extension calls the GitHub Copilot internal API (`copilot_internal/user`) to read your AI Credits allowance and usage.
 - The extension does not scrape private Copilot telemetry and does not store prompt or response contents.
