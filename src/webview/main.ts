@@ -86,7 +86,7 @@ interface ModelBreakdownSerialized {
 }
 
 interface CreditsAggregateSerialized {
-  source: 'github-api' | 'local-estimate';
+  source: 'github-quota' | 'github-api' | 'local-estimate';
   fetchedAt: number;
   cycleStart: string;
   cycleEnd: string;
@@ -621,7 +621,7 @@ function renderCreditsView(model: DetailViewModelSerialized, updatedStr: string)
 
   // Only reconcile against official API data when viewing the current billing cycle
   const isCurrentCycle = selectedMonth === currentCycleMonth;
-  const officialCredits = isCurrentCycle && model.credits?.source === 'github-api' ? model.credits : null;
+  const officialCredits = isCurrentCycle && model.credits && model.credits.source !== 'local-estimate' ? model.credits : null;
 
   return `
     ${model.showEstimateNotice ? renderEstimateNotice() : ''}
@@ -641,7 +641,7 @@ function renderEstimateNotice(): string {
     <div class="estimate-notice" role="alert">
       <div class="estimate-notice-body">
         <span class="estimate-notice-icon">ℹ</span>
-        <span>The credits and dollar amounts shown here are <strong>local estimates</strong> calculated from your Copilot debug logs using GitHub's published pricing. They reflect your usage patterns but won't match your bill exactly — subscription allowances, discounts, and billing adjustments are applied on GitHub's end. For the authoritative number, check your GitHub billing page.</span>
+        <span>The total marked <strong>Official from GitHub</strong> comes from your Copilot account. Session and model figures come from debug logs on this computer, so they leave out usage elsewhere, such as GitHub.com or another machine. Dollar amounts are credits × $0.01, including credits your plan already covers. For your bill, check your GitHub billing page.</span>
       </div>
       <button class="estimate-notice-close" data-action="dismissCreditsNotice" title="Dismiss" aria-label="Dismiss notice">✕</button>
     </div>
@@ -675,7 +675,7 @@ function renderStatusHero(
     : 0;
   const isOver = credits.creditsAllowance > 0 && credits.creditsUsed > credits.creditsAllowance;
   const tokenTotal = getCreditsTokenTotal(credits) || getSessionTokenTotal(monthSessions);
-  const sourceText = credits.source === 'github-api' ? 'Official' : 'Local estimate';
+  const sourceText = credits.source === 'local-estimate' ? 'Local estimate' : 'Official from GitHub';
   const overageCredits = isOver ? credits.creditsUsed - credits.creditsAllowance : 0;
 
   let statusClass = 'hero-status-ok';
@@ -688,6 +688,9 @@ function renderStatusHero(
     statusLabel = '⚠ Approaching limit';
   }
 
+  const hasAllowance = credits.creditsAllowance > 0;
+  if (!hasAllowance) { statusLabel = 'No personal limit reported'; }
+
   return `
     <section class="card status-hero ${isOver ? 'status-hero-over' : ''}">
       <div class="hero-meta">
@@ -699,18 +702,18 @@ function renderStatusHero(
           <div class="hero-status-badge ${statusClass}">${statusLabel}</div>
           <div class="hero-value mono ${isOver ? 'crit-text' : pct >= 80 ? 'warn-text' : ''}">${formatCreditsValue(credits.creditsUsed)} <span class="hero-unit">AI Credits Used</span></div>
           ${credits.creditsAllowance > 0 ? `<div class="hero-allowance muted">of ${formatCreditsValue(credits.creditsAllowance)} AIC allowance</div>` : ''}
-          <div class="hero-bar-wrap">
+          ${hasAllowance ? `<div class="hero-bar-wrap">
             <div class="hero-bar">
               <div class="hero-bar-fill ${isOver ? 'hero-bar-over' : ''}" style="width:${Math.min(100, pct)}%"></div>
             </div>
             <span class="hero-pct mono ${isOver ? 'crit-text' : ''}">${pct}%</span>
-          </div>
+          </div>` : ''}
           ${isOver ? `<div class="hero-overage crit-text">+${formatCreditsValue(overageCredits)} AIC over · +$${(overageCredits / 100).toFixed(2)} est.</div>` : ''}
         </div>
         <div class="hero-right">
           <div class="hero-stat">
             <span class="hero-stat-value mono">$${credits.dollarsSpent.toFixed(2)}</span>
-            <span class="hero-stat-label">Est. Spent</span>
+            <span class="hero-stat-label">Value</span>
           </div>
           <div class="hero-stat">
             <span class="hero-stat-value mono">${tokenTotal > 0 ? formatNumber(tokenTotal) : '—'}</span>
@@ -969,7 +972,7 @@ function renderPaceCard(credits: CreditsAggregateSerialized | null, daysLeft: nu
 
   type PaceRow = { label: string; value: string; mono?: boolean };
   const rows: PaceRow[] = [
-    { label: 'Status', value: isOver ? '<span class="crit-text">▲ Over budget</span>' : isProjectedOver ? '<span class="warn-text">▲ Projected over</span>' : '<span class="ok-text">On track</span>' },
+    { label: 'Status', value: isOver ? '<span class="crit-text">▲ Over budget</span>' : isProjectedOver ? '<span class="warn-text">▲ Projected over</span>' : allowance > 0 ? '<span class="ok-text">On track</span>' : 'No personal limit' },
     { label: 'Avg per day (so far)', value: `${formatCreditsValue(avgPerDay)} AIC/day`, mono: true },
     ...(allowance > 0 ? [{ label: 'Budget per day', value: `${formatCreditsValue(budgetPerDay)} AIC/day`, mono: true }] : []),
     ...(allowance > 0 ? [{

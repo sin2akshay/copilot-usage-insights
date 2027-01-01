@@ -15,6 +15,8 @@ export interface ParsedLogLine {
   outputTokens?: number;
   cachedTokens?: number;
   cacheWriteTokens?: number;
+  /** Credits Copilot itself recorded for the request. Present in recent VS Code versions. */
+  billedCredits?: number;
   toolName?: string;
 }
 
@@ -40,12 +42,33 @@ const STRIPPED_FIELDS = new Set([
 
 export async function parseLogFile(filePath: string): Promise<ChatSession | null> {
   const raw = await fs.readFile(filePath, 'utf8');
-  const session = parseLogContent(raw, filePath);
+  const childUsage = await readChildUsageLines(filePath);
+  const session = parseLogContent([raw, ...childUsage].join('\n'), filePath);
   if (!session) { return null; }
 
   const title = await extractSessionTitle(raw, filePath);
   if (title) { session.title = title; }
   return session;
+}
+
+/**
+ * Sub-agents log to sibling files next to main.jsonl. Only requests with a recorded cost are
+ * added, because helper calls such as title generation may not be billed.
+ */
+async function readChildUsageLines(filePath: string): Promise<string[]> {
+  if (path.basename(filePath) !== 'main.jsonl') { return []; }
+  const directory = path.dirname(filePath);
+  const lines: string[] = [];
+  try {
+    for (const name of await fs.readdir(directory)) {
+      if (name === 'main.jsonl' || !name.endsWith('.jsonl')) { continue; }
+      const raw = await fs.readFile(path.join(directory, name), 'utf8');
+      lines.push(...raw.split(/\r?\n/).filter(line => line.includes('"copilotUsageNanoAiu"')));
+    }
+  } catch {
+    // Child logs are optional. The main log still has the parent session.
+  }
+  return lines;
 }
 
 async function extractSessionTitle(raw: string, filePath: string): Promise<string | null> {
@@ -127,7 +150,9 @@ export function parseLogContent(raw: string, filePath = ''): ChatSession | null 
 
       const modelId = event.model ?? 'unknown';
       if (event.model) { models.add(event.model); }
-      const cost = tokensToCredits(modelId, inputTokens, outputTokens, cachedTokens, cacheWriteTokens);
+      const cost = event.billedCredits !== undefined
+        ? { credits: event.billedCredits, dollars: event.billedCredits * 0.01 }
+        : tokensToCredits(modelId, inputTokens, outputTokens, cachedTokens, cacheWriteTokens);
       estimatedCredits += cost.credits;
       estimatedDollars += cost.dollars;
       const existing = modelUsage[modelId] ?? { inputTokens: 0, outputTokens: 0, cachedTokens: 0, credits: 0, dollars: 0, requestCount: 0 };
@@ -243,6 +268,7 @@ export function parseLogLine(rawLine: string): ParsedLogLine | null {
           getNested(event, ['usage', 'cache_write_tokens']) ??
           attrs?.cache_creation_input_tokens ?? attrs?.cache_write_tokens ?? attrs?.cacheWriteTokens,
         ),
+        billedCredits: parseBilledCredits(attrs?.copilotUsageNanoAiu),
       };
     }
 
@@ -268,6 +294,11 @@ export function parseLogLine(rawLine: string): ParsedLogLine | null {
   } catch {
     return null;
   }
+}
+
+/** 1 AI credit = 1,000,000,000 nano-AIU. */
+function parseBilledCredits(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value / 1_000_000_000 : undefined;
 }
 
 function isUsageEvent(

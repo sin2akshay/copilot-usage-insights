@@ -210,11 +210,11 @@ export class StatusBar implements vscode.Disposable {
       if (credits.creditsAllowance > 0) {
         md.appendMarkdown(`**${formatCredits(credits.creditsUsed)} / ${formatCredits(credits.creditsAllowance)} AIC** used (**${pct}%**)\n\n`);
       } else {
-        md.appendMarkdown(`**${formatCredits(credits.creditsUsed)} AIC** used · no allowance detected\n\n`);
+        md.appendMarkdown(`**${formatCredits(credits.creditsUsed)} AIC** used · no personal allowance reported\n\n`);
       }
 
       // Cost + source
-      md.appendMarkdown(`$${credits.dollarsSpent.toFixed(2)} spent`);
+      md.appendMarkdown(`$${credits.dollarsSpent.toFixed(2)} of credits`);
       md.appendMarkdown(credits.source === 'local-estimate' ? ' · local estimate' : ' · official from GitHub');
       md.appendMarkdown('\n\n');
 
@@ -437,6 +437,7 @@ export function renderCreditsStatusBarText(credits: CreditsAggregate | null, con
       return `Ⓒ ${formatCredits(credits.creditsUsed)} AIC`;
     case 'used-over-allowance':
     default:
+      if (credits.creditsAllowance <= 0) { return `Ⓒ ${formatCredits(credits.creditsUsed)} AIC`; }
       return `Ⓒ ${formatCredits(credits.creditsUsed)} / ${formatCredits(credits.creditsAllowance)}`;
   }
 }

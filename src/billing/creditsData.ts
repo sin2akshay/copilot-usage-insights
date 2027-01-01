@@ -1,4 +1,5 @@
-import type { ChatSession, CreditsAggregate, ModelBreakdown } from '../core/models';
+import type { ChatSession, CreditsAggregate, ModelBreakdown, UsageData } from '../core/models';
+import { findBundledModel } from './pricing';
 
 const LOGIN_PATTERN = /^[a-zA-Z0-9-]+$/;
 const REQUEST_TIMEOUT_MS = 15_000;
@@ -18,6 +19,10 @@ interface RawUsageItem {
   cachedTokens?: number;
 }
 
+/**
+ * Fetch this month's AI credit report. It only covers Copilot plans the user pays for personally.
+ * https://docs.github.com/en/rest/billing/usage
+ */
 export async function fetchCreditsAggregate(
   token: string,
   username: string,
@@ -29,7 +34,9 @@ export async function fetchCreditsAggregate(
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-  const url = `https://api.github.com/users/${username}/settings/billing/usage`;
+  const now = new Date();
+  const url = `https://api.github.com/users/${username}/settings/billing/ai_credit/usage`
+    + `?year=${now.getUTCFullYear()}&month=${now.getUTCMonth() + 1}`;
 
   let response: Response;
   try {
@@ -58,10 +65,10 @@ export async function fetchCreditsAggregate(
 
   const data = (await response.json()) as { usageItems?: RawUsageItem[]; usage_items?: RawUsageItem[] };
   const items = data.usageItems ?? data.usage_items ?? [];
-  const copilot = items.filter(item => !item.product || item.product.toLowerCase() === 'copilot');
+  const copilot = items.filter(item => !item.product || item.product.toLowerCase().startsWith('copilot'));
 
-  // Return null if the API has no AI Credits items — this means the account is still on
-  // the Premium Requests plan. Returning null lets the caller fall back to session-derived data.
+  // No credit items means there is nothing to report yet, or the account is on a legacy annual plan.
+  // Returning null lets the caller fall back to the quota total or session-derived data.
   const hasCreditsItems = copilot.some(item => item.unitType?.toLowerCase().includes('credit'));
   if (!hasCreditsItems) { return null; }
 
@@ -137,9 +144,40 @@ export function sessionsToCreditsAggregate(
   return aggregateFromModelMap('local-estimate', byModelMap, allowance, nowMs);
 }
 
+/**
+ * Pick the best available total and model breakdown.
+ * The quota endpoint is live, the billing report can lag, and local logs only cover this computer.
+ */
+export function combineCredits(
+  usage: Pick<UsageData, 'creditsUsed'>,
+  allowance: number,
+  report: CreditsAggregate | null,
+  local: CreditsAggregate | null,
+  nowMs = Date.now(),
+): CreditsAggregate | null {
+  if (usage.creditsUsed === undefined) { return report ?? local; }
+
+  const { startIso, endIso } = cycleBounds(nowMs);
+  const creditsUsed = roundCredits(usage.creditsUsed);
+  return {
+    source: 'github-quota',
+    fetchedAt: nowMs,
+    cycleStart: startIso,
+    cycleEnd: endIso,
+    creditsUsed,
+    creditsAllowance: allowance,
+    dollarsSpent: roundDollars(creditsUsed * 0.01),
+    byModel: report?.byModel ?? local?.byModel ?? [],
+  };
+}
+
 export function humanizeModelId(id: string): string {
   const trimmed = id.trim();
   if (!trimmed || trimmed === 'unknown' || trimmed === '_fallback') { return 'Unknown model'; }
+  const known = findBundledModel(trimmed);
+  if (known) { return known.displayName; }
+  // The billing report already sends display names such as "GPT-6.2 Sol".
+  if (/[A-Z]/.test(trimmed)) { return trimmed; }
   return trimmed
     .replace(/[_-]/g, ' ')
     .replace(/\bgpt\b/gi, 'GPT')

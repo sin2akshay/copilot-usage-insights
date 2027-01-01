@@ -13,7 +13,11 @@ vi.mock('vscode', () => ({
 }));
 
 import { loadPricingFromJson } from '../billing/pricing';
-import { parseLogContent } from '../logs/parser';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { parseLogContent, parseLogFile } from '../logs/parser';
 
 loadPricingFromJson({
   models: {
@@ -116,5 +120,27 @@ describe('parseLogContent', () => {
     expect(session?.tokens.cached).toBe(300);
     expect(session?.modelUsage?.['claude-sonnet-4.6'].cachedTokens).toBe(300);
     expect(session?.estimatedCredits).toBeCloseTo(0.078, 5);
+  });
+
+  it('uses the cost Copilot recorded instead of an estimate', () => {
+    const content = JSON.stringify({ type: 'llm_request', ts: 1798800000000, attrs: { model: 'gpt-5', inputTokens: 1_000_000, outputTokens: 0, copilotUsageNanoAiu: 2_500_000_000 } });
+    const session = parseLogContent(content, '/tmp/billed.jsonl');
+    expect(session?.estimatedCredits).toBe(2.5);
+    expect(session?.estimatedDollars).toBeCloseTo(0.025, 5);
+  });
+
+  it('adds billed sub-agent requests and skips helper calls without a recorded cost', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'copilot-usage-'));
+    const request = (attrs: object) => JSON.stringify({ type: 'llm_request', ts: 1798800000000, attrs: { model: 'gpt-5', inputTokens: 10, outputTokens: 1, ...attrs } });
+    try {
+      await writeFile(join(directory, 'main.jsonl'), request({ copilotUsageNanoAiu: 1_000_000_000 }));
+      await writeFile(join(directory, 'runSubagent-1.jsonl'), request({ copilotUsageNanoAiu: 3_000_000_000 }));
+      await writeFile(join(directory, 'title-2.jsonl'), request({}));
+      const session = await parseLogFile(join(directory, 'main.jsonl'));
+      expect(session?.estimatedCredits).toBe(4);
+      expect(session?.modelUsage?.['gpt-5'].requestCount).toBe(2);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
   });
 });

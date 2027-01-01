@@ -1,8 +1,8 @@
 {
   "name": "copilot-usage-insights",
   "displayName": "Copilot Usage Insights",
-  "description": "Track GitHub Copilot premium requests in the VS Code status bar with a hover summary, dashboard, pacing, and optional billing details.",
-  "version": "1.9.1",
+  "description": "Track your GitHub Copilot AI Credits in the VS Code status bar, with a dashboard for pacing, models and per-session cost.",
+  "version": "2.0.0",
   "publisher": "sin2akshay",
   "license": "MIT",
   "pricing": "Free",
@@ -33,6 +33,7 @@
     "status-bar",
     "github",
     "ai",
+    "ai-credits",
     "premium-requests",
     "quota",
     "dashboard",
@@ -89,12 +90,12 @@
             "ai-credits"
           ],
           "enumDescriptions": [
-            "Use Premium Requests before June 1, 2026, then AI Credits for monthly plans.",
-            "Always show the existing Premium Requests view.",
-            "Always show the AI Credits view. Before June 1, this is shown as a preview."
+            "Follow GitHub: AI Credits for most accounts, Premium Requests for legacy annual Pro and Pro+ plans.",
+            "Always show the legacy Premium Requests view.",
+            "Always show the AI Credits view."
           ],
           "default": "auto",
-          "markdownDescription": "Which billing view to show. `auto` keeps Premium Requests before June 1, 2026 and switches monthly plans to AI Credits on June 1."
+          "markdownDescription": "Which billing view to show. `auto` uses the billing model GitHub reports for your account."
         },
         "copilotUsageInsights.threshold.enabled": {
           "type": "boolean",
@@ -199,7 +200,7 @@
         "copilotUsageInsights.localLogs.enabled": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Read local Copilot agent debug logs to show session-level AI Credits estimates. Disable to use GitHub API aggregate data only."
+          "markdownDescription": "Read local Copilot agent debug logs to show AI Credits per session and model. Disable to show only the total from GitHub."
         },
         "copilotUsageInsights.localLogs.includeInsiders": {
           "type": "boolean",
@@ -272,9 +273,9 @@
   "devDependencies": {
     "@types/node": "^24.3.0",
     "@types/vscode": "^1.100.0",
-    "@vscode/vsce": "^3.7.1",
-    "esbuild": "^0.25.5",
+    "@vscode/vsce": "^4.1.1",
+    "esbuild": "^0.28.2",
     "typescript": "^5.8.3",
-    "vitest": "^3.2.4"
+    "vitest": "^5.1.2"
   }
 }
